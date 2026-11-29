@@ -1,6 +1,6 @@
 /* Sign-in, navigation and routing. */
 import {
-  h, state, call, setRenderer, signedOut, isSuper, icon, button, field, header, panel, run,
+  h, state, call, setRenderer, signedOut, isSuper, icon, button, field, select, header, panel, run,
 } from './core.js';
 import {
   tenantsPage, tenantPage, applicationsPage, appPage, modulePage, tokensPage, searchPage,
@@ -16,25 +16,24 @@ const root = document.getElementById('root');
 let renderId = 0;
 
 // ---------- theme ----------
-const THEMES = ['auto', 'light', 'dark'];
+const THEMES = [['auto', 'Auto'], ['light', 'Light'], ['dark', 'Dark']];
 let theme = 'auto';
 try { theme = localStorage.getItem('theme') || 'auto'; } catch { /* storage unavailable */ }
+if (!THEMES.some(([value]) => value === theme)) theme = 'auto';
 function applyTheme() {
   if (theme === 'auto') delete document.documentElement.dataset.theme;
   else document.documentElement.dataset.theme = theme;
 }
-function themeButton() {
-  const node = h('button', { type: 'button', class: 'icon-button' }, icon('theme'));
-  const label = () => { node.title = `Theme: ${theme}`; node.setAttribute('aria-label', `Theme: ${theme}. Change theme`); };
-  node.addEventListener('click', () => {
-    theme = THEMES[(THEMES.indexOf(theme) + 1) % THEMES.length];
+const themeSelect = () => select('theme', THEMES, theme, {
+  class: 'theme-select',
+  'aria-label': 'Theme',
+  title: 'Theme',
+  onchange: (e) => {
+    theme = e.target.value;
     try { localStorage.setItem('theme', theme); } catch { /* storage unavailable */ }
     applyTheme();
-    label();
-  });
-  label();
-  return node;
-}
+  },
+});
 applyTheme();
 
 const brand = () => h('div', { class: 'brand' }, h('span', { class: 'mark' }, icon('apps')), 'Config Server');
@@ -143,17 +142,20 @@ function shell(path, params, content) {
   }, icon('search'), h('input', {
     name: 'q', type: 'search', placeholder: 'Search keys, modules, apps…', 'aria-label': 'Search keys', maxlength: 128,
   }));
+  // The label is hidden on narrow screens, where the icon stands for it.
+  const signOut = button(h('span', { class: 'label' }, 'Sign out'), run(async () => {
+    await call('POST', '/auth/logout');
+    location.hash = '';
+    signedOut();
+  }), 'sign-out', 'logout');
+  signOut.setAttribute('aria-label', 'Sign out');
   const top = h('div', { class: 'topbar' },
     button('', () => layout.classList.toggle('menu-open'), 'icon-button menu-button', 'menu'),
-    search, h('div', { class: 'spacer' }), themeButton(),
+    search, h('div', { class: 'spacer' }), themeSelect(),
     h('div', { class: 'user' }, h('span', { class: 'avatar' }, state.user.username[0]),
       h('div', { class: 'user-text' }, h('b', null, state.user.username),
         h('small', null, state.user.tenant ? `Tenant admin · ${state.user.tenant}` : 'Super admin'))),
-    button('Sign out', run(async () => {
-      await call('POST', '/auth/logout');
-      location.hash = '';
-      signedOut();
-    }), 'small', 'logout'));
+    signOut);
   top.querySelector('.menu-button').setAttribute('aria-label', 'Menu');
   layout.append(navigation(path), h('div', null, top, h('main', null, content)));
   // A click outside the open mobile menu closes it.

@@ -42,7 +42,6 @@ const ICONS = {
   key: 'M4 7h16M4 12h16M4 17h10',
   lock: 'M6 11h12v10H6zM8 11V7a4 4 0 0 1 8 0v4',
   menu: 'M4 6h16M4 12h16M4 18h16',
-  theme: 'M12 3a9 9 0 1 0 0 18zM12 3a9 9 0 0 1 0 18',
   logout: 'M10 4H4v16h6M15 8l4 4-4 4M19 12H9',
   plus: 'M12 5v14M5 12h14',
   download: 'M12 3v12M7 10l5 5 5-5M4 21h16',

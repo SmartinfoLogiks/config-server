@@ -2,7 +2,7 @@
 # Creates a private CA and a server certificate for LOCAL DEVELOPMENT or an
 # internal network. For public deployments use certificates from a real CA.
 #
-# Usage: bash scripts/gen-cert.sh [extra-hostname ...]
+# Usage: bash scripts/gen-cert.sh [extra-hostname-or-IPv4 ...]
 set -euo pipefail
 umask 077
 
@@ -19,7 +19,12 @@ for host in "$@"; do
     echo "Not a hostname: '$host'. Usage: npm run cert -- name.example.com" >&2
     exit 1
   fi
-  SAN="$SAN,DNS:$host"
+  # Clients match an IP address only against an IP entry, never a DNS one.
+  if [[ "$host" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]]; then
+    SAN="$SAN,IP:$host"
+  else
+    SAN="$SAN,DNS:$host"
+  fi
 done
 
 TMP="$(mktemp -d)"

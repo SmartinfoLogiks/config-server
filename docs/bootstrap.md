@@ -65,7 +65,39 @@ HOST=127.0.0.1
 PORT=4000
 ```
 
-For a proxy on another host or container network, also set `ALLOW_PUBLIC_PROXY_BIND=true` and `TRUST_PROXY` to the proxy's address, and block all other access to the port.
+For a proxy on another host or container network, set:
+
+```ini
+TLS_MODE=proxy
+HOST=0.0.0.0
+PORT=5000
+ALLOW_PUBLIC_PROXY_BIND=true
+TRUST_PROXY=10.0.0.2
+```
+
+`TRUST_PROXY` is the proxy's address as this server sees it (an IP, a subnet, or a comma-separated list). Allow only the proxy to reach the port: this connection is not encrypted.
+
+An nginx example. Serve Config Server at the root of its own host name, not under a path such as `/config/`:
+
+```nginx
+server {
+    listen 443 ssl;
+    server_name config.example.com;
+
+    ssl_certificate     /etc/nginx/certs/fullchain.pem;
+    ssl_certificate_key /etc/nginx/certs/privkey.pem;
+    ssl_protocols TLSv1.2 TLSv1.3;
+
+    client_max_body_size 11m;              # configuration imports
+
+    location / {
+        proxy_pass http://127.0.0.1:5000;  # Config Server address and PORT
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-For $remote_addr;
+    }
+}
+```
 
 ### C. Generated certificate (development or internal network)
 
@@ -75,11 +107,13 @@ For `localhost` and `127.0.0.1`:
 npm run cert
 ```
 
-Or, to add the names other machines will use to reach the server:
+Or, to add the names and IP addresses other machines will use to reach the server:
 
 ```bash
-npm run cert -- config.internal.example
+npm run cert -- config.internal.example 10.0.0.5
 ```
+
+Use the address callers type, not `0.0.0.0`. To accept connections from other machines, also set `HOST=0.0.0.0` in `.env`.
 
 This writes `certs/server.pem`, `certs/server.key` and `certs/ca.pem`. The certificate lasts 397 days. To make a new one, delete the `certs` folder and run the command again.
 
