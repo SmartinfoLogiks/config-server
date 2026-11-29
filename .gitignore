@@ -1,5 +1,10 @@
 node_modules/
 .env
-config-store.enc
 *.log
 notes.txt
+config-store.enc
+data/
+certs/
+backups/
+__pycache__/
+.DS_Store

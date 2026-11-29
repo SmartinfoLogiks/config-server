@@ -1,0 +1,182 @@
+# ============================================================================
+# Config Server: sample curl requests
+#
+# Run the commands in order from the project root, in bash or zsh.
+# Never use -k / --insecure: it disables the protection TLS provides.
+#
+# Certificates: no --cacert is needed when this machine trusts the server's
+# certificate. For the local development certificate, trust certs/ca.pem once
+# (docs/bootstrap.md), or add  --cacert certs/ca.pem  to each command, or run:
+#   export CURL_CA_BUNDLE="$PWD/certs/ca.pem"
+# ============================================================================
+
+# 127.0.0.1 rather than "localhost": on macOS, localhost can reach AirPlay on port 5000.
+BASE="https://127.0.0.1:5000"
+
+# ----------------------------------------------------------------------------
+# 0. Health (no credentials)
+# ----------------------------------------------------------------------------
+curl "$BASE/health"
+
+# ============================================================================
+# PART A: Management API (what the web UI uses)
+# Session cookie + X-CSRF-Token header. Roles: superadmin, tenantadmin.
+# Complete the first sign-in (password change) before using these.
+# ============================================================================
+
+# A1. Sign in. Add "code":"123456" if two-factor authentication is enabled.
+#     Reading the password this way keeps it out of your shell history.
+printf 'Password: '; read -rs ADMIN_PASSWORD; echo
+JAR="$(mktemp)"
+LOGIN=$(printf '{"username":"root","password":"%s"}' "$ADMIN_PASSWORD" \
+  | curl -s -c "$JAR" -H 'Content-Type: application/json' --data-binary @- "$BASE/api/admin/auth/login")
+CSRF=$(printf '%s' "$LOGIN" | sed -n 's/.*"csrfToken":"\([^"]*\)".*/\1/p')
+
+# (If a password contains " or \ , escape it as in JSON.)
+
+# A2. Who am I / overview
+curl -b "$JAR" "$BASE/api/admin/auth/me"
+curl -b "$JAR" "$BASE/api/admin/overview"
+
+# A3. Tenants (create, suspend: superadmin only)
+curl -b "$JAR" -H "X-CSRF-Token: $CSRF" -H 'Content-Type: application/json' \
+  -X POST -d '{"slug":"acme","name":"Acme Inc"}' "$BASE/api/admin/tenants"
+curl -b "$JAR" "$BASE/api/admin/tenants"
+curl -b "$JAR" -H "X-CSRF-Token: $CSRF" -H 'Content-Type: application/json' \
+  -X PATCH -d '{"status":"active"}' "$BASE/api/admin/tenants/acme"
+
+# A4. Users. The response contains a one-time password.
+curl -b "$JAR" -H "X-CSRF-Token: $CSRF" -H 'Content-Type: application/json' \
+  -X POST -d '{"username":"alice","role":"tenantadmin","tenant":"acme"}' "$BASE/api/admin/users"
+curl -b "$JAR" "$BASE/api/admin/users"
+# Replace 2 with the user's id. Other fields: resetPassword, resetMfa, unlock (true).
+curl -b "$JAR" -H "X-CSRF-Token: $CSRF" -H 'Content-Type: application/json' \
+  -X PATCH -d '{"status":"disabled"}' "$BASE/api/admin/users/2"
+
+# Steps A5 to A8 change tenant data. Sign in as a tenant admin, or as a
+# superadmin with SUPERADMIN_TENANT_WRITE=true in .env (otherwise: 403).
+
+# A5. Apps and modules
+curl -b "$JAR" -H "X-CSRF-Token: $CSRF" -H 'Content-Type: application/json' \
+  -X POST -d '{"slug":"shop","name":"Web Shop"}' "$BASE/api/admin/tenants/acme/apps"
+curl -b "$JAR" -H "X-CSRF-Token: $CSRF" -H 'Content-Type: application/json' \
+  -X POST -d '{"slug":"billing"}' "$BASE/api/admin/tenants/acme/apps/shop/modules"
+curl -b "$JAR" "$BASE/api/admin/tenants/acme/apps/shop/modules"
+
+# A6. Config values
+curl -b "$JAR" -H "X-CSRF-Token: $CSRF" -H 'Content-Type: application/json' \
+  -X PUT -d '{"value":"EUR"}' "$BASE/api/admin/tenants/acme/apps/shop/modules/billing/configs/currency"
+curl -b "$JAR" -H "X-CSRF-Token: $CSRF" -H 'Content-Type: application/json' \
+  -X PUT -d '{"value":"sk_example_123","secret":true}' \
+  "$BASE/api/admin/tenants/acme/apps/shop/modules/billing/configs/gateway.key"
+# Listing leaves secret values out; reading one key returns it and is audited.
+curl -b "$JAR" "$BASE/api/admin/tenants/acme/apps/shop/modules/billing/configs"
+curl -b "$JAR" "$BASE/api/admin/tenants/acme/apps/shop/modules/billing/configs/gateway.key"
+
+# A6b. A whole module as one JSON document
+DOC=$(curl -s -b "$JAR" "$BASE/api/admin/tenants/acme/apps/shop/modules/billing/document")
+echo "$DOC"
+REVISION=$(printf '%s' "$DOC" | sed -n 's/.*"revision":"\([^"]*\)".*/\1/p')
+# Saving makes the module match "values": keys left out are DELETED.
+# "<secret: unchanged>" keeps a stored secret. "dryRun":true only previews.
+curl -b "$JAR" -H "X-CSRF-Token: $CSRF" -H 'Content-Type: application/json' -X PUT \
+  -d '{"revision":"'"$REVISION"'","dryRun":true,"values":{"currency":"GBP","gateway.key":"<secret: unchanged>"},"secrets":["gateway.key"]}' \
+  "$BASE/api/admin/tenants/acme/apps/shop/modules/billing/document"
+# Add ?reveal=true to the GET to include secret values (audited).
+
+# A7. API tokens. The token is returned once only.
+#     scope: read | write.  modules: list of slugs, or null for all.
+TOKEN_RESPONSE=$(curl -s -b "$JAR" -H "X-CSRF-Token: $CSRF" -H 'Content-Type: application/json' \
+  -X POST -d '{"name":"curl demo","scope":"write","modules":null,"expiresInDays":30}' \
+  "$BASE/api/admin/tenants/acme/apps/shop/tokens")
+CONFIG_TOKEN=$(printf '%s' "$TOKEN_RESPONSE" | sed -n 's/.*"token":"\([^"]*\)".*/\1/p')
+TOKEN_ID=$(printf '%s' "$TOKEN_RESPONSE" | sed -n 's/.*"id":"\([^"]*\)".*/\1/p')
+curl -b "$JAR" "$BASE/api/admin/tenants/acme/apps/shop/tokens"
+
+# A8. Export / import (the export holds plaintext secrets: protect the file)
+(umask 077; curl -b "$JAR" -o acme-shop-export.json "$BASE/api/admin/tenants/acme/apps/shop/export")
+# mode: merge (default) or replace. The export file is a valid import body.
+curl -b "$JAR" -H "X-CSRF-Token: $CSRF" -H 'Content-Type: application/json' \
+  -X POST --data-binary @acme-shop-export.json "$BASE/api/admin/tenants/acme/apps/shop/import"
+rm -f acme-shop-export.json
+
+# A9. Audit log. Filters: tenant (superadmin), actor, action (prefix), from, to
+#     (YYYY-MM-DD), limit; page with &before=<id>.
+curl -b "$JAR" "$BASE/api/admin/audit?tenant=acme&action=config.&limit=20"
+
+# A10. Search and reports (add ?tenant=acme as superadmin to narrow)
+curl -b "$JAR" "$BASE/api/admin/search?q=currency"
+curl -b "$JAR" "$BASE/api/admin/apps"
+curl -b "$JAR" "$BASE/api/admin/tokens"
+curl -b "$JAR" "$BASE/api/admin/reports/usage"
+curl -b "$JAR" "$BASE/api/admin/reports/activity?days=7"
+curl -b "$JAR" "$BASE/api/admin/reports/tokens"
+curl -b "$JAR" "$BASE/api/admin/reports/security"
+curl -b "$JAR" "$BASE/api/admin/system"   # superadmin only
+
+# ============================================================================
+# PART B: Application API (what your applications use)
+# Bearer token, limited to one app.
+# ============================================================================
+
+# B1. Everything this token can read
+curl -H "Authorization: Bearer $CONFIG_TOKEN" "$BASE/api/v1/config"
+
+# B2. One module / one key
+curl -H "Authorization: Bearer $CONFIG_TOKEN" "$BASE/api/v1/config/billing"
+curl -H "Authorization: Bearer $CONFIG_TOKEN" "$BASE/api/v1/config/billing/currency"
+
+# B3. Create or update (write tokens). Any JSON value.
+curl -H "Authorization: Bearer $CONFIG_TOKEN" -H 'Content-Type: application/json' \
+  -X PUT -d '{"value":{"maxRetries":3,"enabled":true}}' "$BASE/api/v1/config/billing/retry"
+# Only if the key is still at version 1 (otherwise 409). Use 0 for "must not exist".
+curl -H "Authorization: Bearer $CONFIG_TOKEN" -H 'Content-Type: application/json' \
+  -X PUT -d '{"value":{"maxRetries":5,"enabled":true},"expectedVersion":1}' "$BASE/api/v1/config/billing/retry"
+
+# B4. Revalidate: returns 304 with no body when nothing changed
+ETAG=$(curl -s -D - -o /dev/null -H "Authorization: Bearer $CONFIG_TOKEN" \
+  "$BASE/api/v1/config/billing" | tr -d '\r' | sed -n 's/^[Ee][Tt]ag: //p')
+curl -i -H "Authorization: Bearer $CONFIG_TOKEN" -H "If-None-Match: $ETAG" "$BASE/api/v1/config/billing"
+
+# B5. Delete (write tokens)
+curl -H "Authorization: Bearer $CONFIG_TOKEN" -X DELETE "$BASE/api/v1/config/billing/retry"
+
+# ----------------------------------------------------------------------------
+# B6. Application settings: encryptResponses and allowHttp (each true/false)
+# ----------------------------------------------------------------------------
+# HTTP also needs ALLOW_HTTP=true in .env (test environments only).
+HTTP_BASE="http://127.0.0.1:4080"
+
+# Plain HTTP allowed, plain responses
+curl -H "X-CSRF-Token: $CSRF" -b "$JAR" -H 'Content-Type: application/json' \
+  -X PATCH -d '{"allowHttp":true,"encryptResponses":false}' "$BASE/api/admin/tenants/acme/apps/shop"
+curl -H "Authorization: Bearer $CONFIG_TOKEN" "$HTTP_BASE/api/v1/config/billing"
+
+# Encrypted responses: the key is created the first time this is turned on.
+curl -H "X-CSRF-Token: $CSRF" -b "$JAR" -H 'Content-Type: application/json' \
+  -X PATCH -d '{"encryptResponses":true}' "$BASE/api/admin/tenants/acme/apps/shop"
+CONFIG_RESPONSE_KEY=$(curl -s -b "$JAR" "$BASE/api/admin/tenants/acme/apps/shop/response-key" \
+  | sed -n 's/.*"responseKey":"\([^"]*\)".*/\1/p')
+curl -s -H "Authorization: Bearer $CONFIG_TOKEN" "$HTTP_BASE/api/v1/config/billing" \
+  | CONFIG_RESPONSE_KEY="$CONFIG_RESPONSE_KEY" node clients/node/configClient.js decrypt /config/billing
+# Replace the key (callers need the new one):  -X POST .../apps/shop/response-key
+
+# Back to the defaults
+curl -H "X-CSRF-Token: $CSRF" -b "$JAR" -H 'Content-Type: application/json' \
+  -X PATCH -d '{"allowHttp":false,"encryptResponses":false}' "$BASE/api/admin/tenants/acme/apps/shop"
+
+# ============================================================================
+# Clean up
+# ============================================================================
+curl -b "$JAR" -H "X-CSRF-Token: $CSRF" -X DELETE \
+  "$BASE/api/admin/tenants/acme/apps/shop/tokens/$TOKEN_ID"
+curl -b "$JAR" -H "X-CSRF-Token: $CSRF" -X POST "$BASE/api/admin/auth/logout"
+rm -f "$JAR"; unset ADMIN_PASSWORD CONFIG_TOKEN CONFIG_RESPONSE_KEY CSRF
+
+# Destructive: removing things requires their slug in "confirm".
+# curl -b "$JAR" -H "X-CSRF-Token: $CSRF" -H 'Content-Type: application/json' \
+#   -X DELETE -d '{"confirm":"billing"}' "$BASE/api/admin/tenants/acme/apps/shop/modules/billing"
+# curl -b "$JAR" -H "X-CSRF-Token: $CSRF" -H 'Content-Type: application/json' \
+#   -X DELETE -d '{"confirm":"shop"}' "$BASE/api/admin/tenants/acme/apps/shop"
+# curl -b "$JAR" -H "X-CSRF-Token: $CSRF" -H 'Content-Type: application/json' \
+#   -X DELETE -d '{"confirm":"acme"}' "$BASE/api/admin/tenants/acme"

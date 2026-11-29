@@ -1,196 +1,159 @@
 # Config Server
 
-A minimal HTTP key-value configuration store, protected by a static API key and
-persisted to disk with AES-256-GCM encryption at rest.
+Multi-tenant configuration management: tenants → apps → modules → keys, with a web console, a token-authenticated API, encryption at rest and TLS in transit. All data is stored in a local SQLite database.
 
-## Features
+- **First steps** are in [docs/quickstart.md](docs/quickstart.md)
+- **Installation and startup** are in [docs/bootstrap.md](docs/bootstrap.md)
+- **Applications** integrate using [docs/integration.md](docs/integration.md)
+- **Sample requests** are in [curl.txt](curl.txt)
+- **API specification** is in [openapi.yaml](openapi.yaml)
+- **Clients** (one file each): [Python](clients/python/config_client.py), [Node.js](clients/node/configClient.js), [PHP](clients/php/ConfigClient.php)
 
-- Simple REST API to get, set, and delete config keys
-- Single API-key auth (`x-api-key` header) required on every route except `/health`, using a constant-time comparison
-- Encrypted persistence — the store is never written to disk in plaintext
-  - Key derivation via `scrypt` from a master secret (`CONFIG_MASTER_KEY`)
-  - Per-write random salt + IV, with an AES-GCM auth tag for integrity
-- `.env` file support via `dotenv`
-- Fails loudly (non-zero exit) instead of silently degrading if a required secret is missing or the data file can't be decrypted
-- `/health` endpoint for load balancers/orchestrators
-- Graceful shutdown on `SIGINT`/`SIGTERM`
-- Basic request logging (method, path, status)
-- Admin/management routes ([admin.js](admin.js)) for stats, bulk export/import, clearing, and reloading the store
-- Guards against prototype-pollution keys (`__proto__`, `constructor`, `prototype`) in both the regular and admin write paths
+## Quick start
 
-## Requirements
+Requires Node.js 22 or later, and `openssl` for the development certificate.
 
-- Node.js 18+
-- npm
-
-## Setup
+Run these from the project folder:
 
 ```bash
 npm install
-```
-
-Create a `.env` file in the project root:
-
-```bash
-CONFIG_MASTER_KEY=<a long, random secret — required, server refuses to start without it>
-CONFIG_API_KEY=<the API key clients must send — required, server refuses to start without it>
-PORT=4000  # optional, defaults to 4000
-```
-
-`.env` is gitignored — never commit it.
-
-Run the server:
-
-```bash
+cp -n .env.example .env
+node scripts/manage.js gen-key
+npm run cert
+node scripts/manage.js create-superadmin root
 npm start
 ```
 
-## Environment Variables
+- `cp -n` leaves an existing `.env` untouched.
+- `gen-key` only prints a key. Put it in `.env` as `CONFIG_MASTER_KEY`. **Skip this step if `.env` already has one:** changing it makes existing data unreadable.
+- `npm run cert` creates a development certificate in `certs/`. Skip it if that folder exists.
+- `create-superadmin` prints a one-time password.
 
-| Variable            | Required | Default | Purpose                                                                 |
-|---------------------|----------|---------|--------------------------------------------------------------------------|
-| `CONFIG_MASTER_KEY`  | Yes      | —       | Secret used to derive the AES-256 encryption key. Server exits if unset. |
-| `CONFIG_API_KEY`     | Yes      | —       | API key clients must send in the `x-api-key` header. Server exits if unset. |
-| `PORT`               | No       | `4000`  | Port the HTTP server listens on.                                         |
+Open `https://127.0.0.1:4000` (or your `PORT`). Use `https`; plain HTTP is not served. Browsers warn about the development certificate until you trust `certs/ca.pem`.
 
-## API
+On macOS, avoid port 5000: AirPlay Receiver uses it.
 
-A full [OpenAPI 3.0 spec](openapi.yaml) documents every route, request/response
-shape, and error case — load it into Swagger UI, Redoc, Postman, etc.
+## Roles
 
-All routes except `/health` require the header:
+| Capability | superadmin | tenantadmin |
+|---|---|---|
+| Create, suspend and delete tenants | yes | no |
+| Create superadmins | yes | no |
+| Manage tenant admins | all tenants | own tenant |
+| View apps, modules, config values and tokens; export | all tenants | own tenant |
+| Change apps, modules, config values and tokens; import | only if enabled | own tenant |
+| Revoke a token | all tenants | own tenant |
+| Search, reports and audit log | everything | own tenant |
 
-```
-x-api-key: <CONFIG_API_KEY>
-```
+Superadmins can read every tenant's values, including secrets. Reveals and exports are audited.
 
-Requests without a valid key receive `401 { "error": "Invalid or missing API key" }`.
+**Acting on behalf of tenants** is off by default. Set `SUPERADMIN_TENANT_WRITE=true` in `.env` and restart to let superadmins create and change a tenant's apps, modules, keys and tokens; those audit entries are marked "on behalf of tenant". The switch prevents accidental changes but is not a hard boundary: a superadmin can still create or reset a tenant admin account.
 
-### Health check
+## Web console
 
-```
-GET /health
-```
+- **Dashboard** with counts, recent activity and items needing attention
+- **Configuration:** tenants, applications, key search and all API tokens
+- **Module editor** as a table, or as one JSON document with a preview of changes before saving
+- **Reports:** usage and quotas, activity, token health and security, with CSV export
+- **Administration:** users, filterable audit log, system information
 
-Response: `200 { "status": "ok" }` — no API key required.
+Applications do not log in as users. They use **API tokens**, each limited to one app, optionally to certain modules, read-only or read/write, with an expiry date.
 
-### Get all config keys
+## Configuration
 
-```
-GET /config
-```
+| Variable | Default | Purpose |
+|---|---|---|
+| `CONFIG_MASTER_KEY` | required | At least 32 random characters. Protects all encryption keys. |
+| `HOST` | `127.0.0.1` | Listen address. Set `0.0.0.0` to accept remote connections. |
+| `PORT` | `4000` | Listen port |
+| `DATA_DIR` | `./data` | Database directory |
+| `SUPERADMIN_TENANT_WRITE` | `false` | Allow superadmins to change tenant data |
+| `TLS_MODE` | `native` | `native`: the server serves HTTPS. `proxy`: a reverse proxy terminates TLS. |
+| `TLS_CERT_FILE`, `TLS_KEY_FILE` | `./certs/server.pem`, `./certs/server.key` | Used in native mode |
+| `ALLOW_HTTP` | `false` | Test environments: also serve the application API over plain HTTP |
+| `HTTP_PORT`, `HTTP_HOST` | `4080`, same as `HOST` | Where the plain HTTP listener is |
+| `TRUST_PROXY` | `loopback` | Proxy mode: addresses allowed to set `X-Forwarded-*` |
+| `ALLOW_PUBLIC_PROXY_BIND` | unset | Proxy mode: permit a non-loopback `HOST` on an isolated network |
 
-Response: `200 { "<key>": "<value>", ... }`
+## Application settings
 
-### Get a single key
+Each application has two independent switches, set on its page (with a matching curl command) or when it is created:
 
-```
-GET /config/:key
-```
+- **Encrypt responses:** successful API responses are encrypted with a per-application key, over HTTPS and HTTP.
+- **Allow plain HTTP:** off by default. HTTP also needs `ALLOW_HTTP=true` on the server. With encryption on, HTTP is read only.
 
-- `200 { "key": "...", "value": "..." }`
-- `404 { "error": "Key '...' not found" }`
+No certificate file is needed by callers that trust the server's certificate. The console is always HTTPS only. Details: [integration guide](docs/integration.md#3-application-settings).
 
-### Set (create or update) a key
+## Security design
 
-```
-PUT /config/:key
-Content-Type: application/json
+**At rest**
 
-{ "value": <any JSON value> }
-```
+- Each tenant has its own random AES-256-GCM key. Every value is encrypted with it and bound to its tenant, module and key name, so ciphertext copied to another row does not decrypt.
+- Tenant keys, the two-factor key and the token-hashing key are stored only after being encrypted ("wrapped") with a key derived from `CONFIG_MASTER_KEY` using scrypt.
+- Passwords are hashed with scrypt. API tokens and session ids are stored as HMAC-SHA256 values.
+- The database is created readable by its owner only.
 
-- `200 { "key": "...", "value": "..." }`
-- `400 { "error": "Request body must include \"value\"" }`
+**What is not encrypted:** tenant, app, module and key *names*, usernames, token names, timestamps, value sizes and the audit log. Do not put secrets in names. Use full-disk encryption if this metadata is sensitive.
 
-### Delete a key
+**In transit:** TLS 1.2 or later, HSTS, and requests not received over TLS are refused (except `/health`). The clients always verify certificates.
 
-```
-DELETE /config/:key
-```
+**The exception** is `ALLOW_HTTP=true`, for test environments. Tokens sent over HTTP are readable on the network. Without response encryption so are values; encrypted responses keep values unreadable and blocks writes, but not token theft or interference with `304` revalidation. Response keys are stored encrypted with the tenant key.
 
-- `200 { "deleted": "..." }`
-- `404 { "error": "Key '...' not found" }`
+**Accounts:** one-time passwords that must be changed, 12-character minimum, optional TOTP two-factor authentication, lockout for 15 minutes after 5 failures, rate limiting, sessions that expire after 30 idle minutes or 8 hours, `__Host-` cookies (`Secure`, `HttpOnly`, `SameSite=Strict`), CSRF tokens and a strict Content Security Policy.
 
-## Admin / Management API
+**Limits of this design**
 
-Defined in [admin.js](admin.js) and mounted at `/admin`, behind the same
-`x-api-key` requirement as `/config`. There is currently no separate admin
-privilege tier — anyone with the API key can use these routes.
+- The server holds the keys in memory. Anyone with the master key and the database, or control of the running host, can read everything.
+- Two-factor authentication is available but not enforced.
+- Account lockout can be used by someone who knows a username to lock that user out temporarily.
+- Rate limits are per process and reset on restart.
+- The audit log is not tamper-evident and is never pruned.
+- This code has automated tests but no independent security audit. Get one before storing high-value secrets.
 
-### Stats
+## Production checklist
 
-```
-GET /admin/stats
-```
+1. Use a certificate from a trusted CA, or a TLS proxy (`TLS_MODE=proxy`).
+2. Supply `CONFIG_MASTER_KEY` from a secrets manager or service credential, not a file next to the data.
+3. Keep `ALLOW_HTTP=false`.
+4. Run as a dedicated unprivileged user under a process supervisor (systemd, a container runtime).
+5. Restrict network access to the console and API.
+6. Enable two-factor authentication for every administrator.
+7. Schedule backups, copy them off the host, and test a restore.
+8. Ship the JSON logs somewhere central; alert on `auth.failed` and `auth.locked` audit entries.
+9. Run `npm audit` regularly.
 
-`200 { "keyCount": <n>, "uptimeSeconds": <n>, "dataFile": "<path>", "dataFileBytes": <n|null> }`
+This is a **single-host** service: SQLite is a local file, so do not place it on a network filesystem or run it on several machines.
 
-### Export (full dump, for backups/migration)
+## Operations
 
-```
-GET /admin/export
-```
-
-`200 { "<key>": "<value>", ... }` — same shape as `GET /config`.
-
-### Import (bulk load)
-
-```
-POST /admin/import
-Content-Type: application/json
-
-{ "data": { "<key>": <value>, ... }, "mode": "merge" | "replace" }
-```
-
-`mode` defaults to `"merge"` (existing keys not present in `data` are kept);
-`"replace"` wipes the store and replaces it with exactly `data`.
-
-- `200 { "imported": <n>, "mode": "merge" | "replace" }`
-- `400` if `data` is missing/not an object, or contains an unsafe key (see below)
-
-### Clear (wipe everything)
-
-```
-DELETE /admin/clear
+```bash
+node scripts/manage.js backup [directory]               # safe while running
+node scripts/manage.js reset-password <user> [--reset-mfa]
+NEW_CONFIG_MASTER_KEY=... node scripts/manage.js rotate-master-key
 ```
 
-`200 { "cleared": <n> }` — `n` is the number of keys removed.
+**Restore:** stop the server, replace `data/config.db` with the backup, delete any `config.db-wal` and `config.db-shm` files, and start with the master key that was in use when the backup was made.
 
-### Reload (discard in-memory state, re-read the encrypted file from disk)
+**Rotate the master key:** stop the server, back up, run `rotate-master-key`, update `CONFIG_MASTER_KEY`, start. API tokens keep working. Older backups still need the old key.
 
-```
-POST /admin/reload
-```
-
-`200 { "reloaded": true, "keyCount": <n> }` — useful if `config-store.enc` was
-modified out-of-band (e.g. restored from a backup) while the server was running.
-
-## Data Storage & Security
-
-- Config is kept in memory and persisted to `config-store.enc` in the project
-  root after every write (gitignored).
-- Encryption: AES-256-GCM, key derived per-write via `scrypt(MASTER_SECRET, salt)`.
-  The file format is `salt (16B) | iv (12B) | authTag (16B) | ciphertext`, base64-encoded.
-- If the data file exists but fails to decrypt (wrong `CONFIG_MASTER_KEY` or
-  corruption), the server logs a fatal error and exits rather than silently
-  starting with an empty store.
+**Losing the master key makes the data unrecoverable.**
 
 ## Testing
 
-Curl-driven functional test suites live in [tests/curl-tests.sh](tests/curl-tests.sh)
-(auth enforcement, the full CRUD flow, non-string values, health check) and
-[tests/curl-tests-admin.sh](tests/curl-tests-admin.sh) (stats, export, import
-in both merge/replace modes, clear, reload, and the prototype-pollution guard).
-Both run against a **running** server instance.
-
 ```bash
-npm start &            # start the server
-npm test                # runs both suites (reads CONFIG_API_KEY from .env)
+npm test
 ```
 
-Override the target with `BASE_URL` and/or `CONFIG_API_KEY` env vars if needed.
+Tests start their own HTTPS server in a temporary directory and never touch your data. The axios and PHP client tests are skipped unless axios can be resolved and PHP is installed (or `PHP_DOCKER_IMAGE=php:8.3-cli` is set).
 
+## Upgrading from version 1
+
+Version 2 is not compatible with version 1:
+
+- `/config` and `/admin` are replaced by `/api/v1` and `/api/admin`.
+- `CONFIG_API_KEY` is no longer used. Create API tokens instead.
+- The server listens on `127.0.0.1` by default and requires TLS.
+- `config-store.enc` is not read. To move old data, export it with version 1 (`GET /admin/export`), then import it into an app as `{"mode":"merge","modules":{"<module>":{"<key>":{"value":...}}}}`.
 
 ## License
 

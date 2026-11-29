@@ -1,338 +1,646 @@
 openapi: 3.0.3
 info:
   title: Config Server API
+  version: 2.0.0
   description: >
-    A minimal HTTP key-value configuration store, protected by a static API
-    key and persisted to disk with AES-256-GCM encryption at rest.
-  version: 1.0.0
-  license:
-    name: MIT
-    url: https://opensource.org/licenses/MIT
-
+    Multi-tenant configuration management. Applications use /api/v1 with a bearer
+    token. The web console uses /api/admin with a session cookie; every non-GET
+    admin request (except login) also needs the X-CSRF-Token header.
+    Applications have two settings, both off by default. encryptResponses returns
+    every successful /api/v1 body as an EncryptedResponse (send X-Config-Nonce;
+    see docs/integration.md). allowHttp accepts plain HTTP, read only if
+    responses are encrypted. HTTP exists only when the server sets
+    ALLOW_HTTP=true, and serves only /api/v1 and /health.
+  license: { name: MIT }
 servers:
-  - url: http://localhost:4000
-    description: Local development
-
+  - url: https://localhost:4000
+  - url: http://localhost:4080
+    description: Test environments only (ALLOW_HTTP=true), application API only
 tags:
   - name: health
-    description: Unauthenticated liveness check
   - name: config
-    description: Read/write individual config keys
-  - name: admin
-    description: Bulk/management operations over the whole store
-
-security:
-  - ApiKeyAuth: []
-
+  - name: auth
+  - name: tenants
+  - name: users
+  - name: apps
+  - name: modules
+  - name: values
+  - name: tokens
+  - name: audit
+  - name: reports
 paths:
   /health:
     get:
       tags: [health]
-      operationId: getHealth
-      summary: Health check
-      description: Does not require an API key. Intended for load balancers/orchestrators.
+      summary: "Liveness check"
       security: []
       responses:
-        '200':
-          description: Server is up
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  status:
-                    type: string
-                    example: ok
-                required: [status]
-
-  /config:
+        "200": { description: Success, content: { application/json: { schema: { type: object } } } }
+  /api/v1/config:
     get:
       tags: [config]
-      operationId: getAllConfig
-      summary: Get all config keys
+      summary: "All values the token may read"
+      security: [{ BearerToken: [] }]
       responses:
-        '200':
-          description: The entire config store
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ConfigStore'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-
-  /config/{key}:
+        "200": { description: Success, content: { application/json: { schema: { type: object } } } }
+        default: { $ref: "#/components/responses/Error" }
+  /api/v1/config/{module}:
     parameters:
-      - $ref: '#/components/parameters/ConfigKey'
+      - { name: module, in: path, required: true, schema: { type: string } }
     get:
       tags: [config]
-      operationId: getConfigKey
-      summary: Get a single config key
+      summary: "Values of one module"
+      security: [{ BearerToken: [] }]
       responses:
-        '200':
-          description: The key was found
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/KeyValue'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '404':
-          $ref: '#/components/responses/NotFound'
+        "200": { description: Success, content: { application/json: { schema: { type: object } } } }
+        default: { $ref: "#/components/responses/Error" }
+  /api/v1/config/{module}/{key}:
+    parameters:
+      - { name: module, in: path, required: true, schema: { type: string } }
+      - { name: key, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [config]
+      summary: "One value"
+      security: [{ BearerToken: [] }]
+      responses:
+        "200": { description: Success, content: { application/json: { schema: { type: object } } } }
+        default: { $ref: "#/components/responses/Error" }
     put:
       tags: [config]
-      operationId: putConfigKey
-      summary: Create or update a config key
+      summary: "Create or update a value (write token)"
+      security: [{ BearerToken: [] }]
       requestBody:
         required: true
         content:
-          application/json:
-            schema:
-              type: object
-              properties:
-                value:
-                  description: Any JSON value to store under this key.
-              required: [value]
-            examples:
-              string:
-                value: { value: "hello-world" }
-              object:
-                value: { value: { nested: true, n: 42 } }
+          application/json: { schema: { $ref: "#/components/schemas/WriteRequest" } }
       responses:
-        '200':
-          description: The key was set
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/KeyValue'
-        '400':
-          description: Missing "value" in body, or an unsafe key name
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
+        "200": { description: Success, content: { application/json: { schema: { type: object } } } }
+        default: { $ref: "#/components/responses/Error" }
     delete:
       tags: [config]
-      operationId: deleteConfigKey
-      summary: Delete a config key
+      summary: "Delete a value (write token)"
+      security: [{ BearerToken: [] }]
       responses:
-        '200':
-          description: The key was deleted
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  deleted:
-                    type: string
-                required: [deleted]
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '404':
-          $ref: '#/components/responses/NotFound'
-
-  /admin/stats:
-    get:
-      tags: [admin]
-      operationId: getAdminStats
-      summary: Operational stats about the running server/store
-      responses:
-        '200':
-          description: Stats
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  keyCount:
-                    type: integer
-                    example: 3
-                  uptimeSeconds:
-                    type: integer
-                    example: 128
-                  dataFile:
-                    type: string
-                    example: /app/config-store.enc
-                  dataFileBytes:
-                    type: integer
-                    nullable: true
-                    example: 512
-                required: [keyCount, uptimeSeconds, dataFile, dataFileBytes]
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-
-  /admin/export:
-    get:
-      tags: [admin]
-      operationId: getAdminExport
-      summary: Full dump of the config store
-      description: Same shape as `GET /config`. Intended for backups/migration.
-      responses:
-        '200':
-          description: The entire config store
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ConfigStore'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-
-  /admin/import:
+        "200": { description: Success, content: { application/json: { schema: { type: object } } } }
+        default: { $ref: "#/components/responses/Error" }
+  /api/admin/auth/login:
     post:
-      tags: [admin]
-      operationId: postAdminImport
-      summary: Bulk load keys
+      tags: [auth]
+      summary: "Sign in and receive a session cookie and CSRF token"
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json: { schema: { type: object, required: [username, password], properties: { username: { type: string }, password: { type: string }, code: { type: string, description: Two-factor code } } } }
+      responses:
+        "200": { description: Success, content: { application/json: { schema: { type: object } } } }
+        default: { $ref: "#/components/responses/Error" }
+  /api/admin/auth/me:
+    get:
+      tags: [auth]
+      summary: "Current user and CSRF token"
+      security: [{ SessionCookie: [] }]
+      responses:
+        "200": { description: Success, content: { application/json: { schema: { type: object } } } }
+        default: { $ref: "#/components/responses/Error" }
+  /api/admin/auth/logout:
+    post:
+      tags: [auth]
+      summary: "End the session"
+      security: [{ SessionCookie: [], CsrfToken: [] }]
+      responses:
+        "200": { description: Success, content: { application/json: { schema: { type: object } } } }
+        default: { $ref: "#/components/responses/Error" }
+  /api/admin/auth/password:
+    post:
+      tags: [auth]
+      summary: "Change own password"
+      security: [{ SessionCookie: [], CsrfToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json: { schema: { type: object, required: [currentPassword, newPassword], properties: { currentPassword: { type: string }, newPassword: { type: string, minLength: 12, maxLength: 128 } } } }
+      responses:
+        "200": { description: Success, content: { application/json: { schema: { type: object } } } }
+        default: { $ref: "#/components/responses/Error" }
+  /api/admin/auth/mfa/setup:
+    post:
+      tags: [auth]
+      summary: "Begin two-factor setup"
+      security: [{ SessionCookie: [], CsrfToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json: { schema: { type: object, required: [password], properties: { password: { type: string } } } }
+      responses:
+        "200": { description: Success, content: { application/json: { schema: { type: object } } } }
+        default: { $ref: "#/components/responses/Error" }
+  /api/admin/auth/mfa/enable:
+    post:
+      tags: [auth]
+      summary: "Confirm two-factor setup"
+      security: [{ SessionCookie: [], CsrfToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json: { schema: { type: object, required: [code], properties: { code: { type: string } } } }
+      responses:
+        "200": { description: Success, content: { application/json: { schema: { type: object } } } }
+        default: { $ref: "#/components/responses/Error" }
+  /api/admin/auth/mfa/disable:
+    post:
+      tags: [auth]
+      summary: "Disable two-factor authentication"
+      security: [{ SessionCookie: [], CsrfToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json: { schema: { type: object, required: [password], properties: { password: { type: string } } } }
+      responses:
+        "200": { description: Success, content: { application/json: { schema: { type: object } } } }
+        default: { $ref: "#/components/responses/Error" }
+  /api/admin/overview:
+    get:
+      tags: [tenants]
+      summary: "Counts visible to the user"
+      security: [{ SessionCookie: [] }]
+      responses:
+        "200": { description: Success, content: { application/json: { schema: { type: object } } } }
+        default: { $ref: "#/components/responses/Error" }
+  /api/admin/tenants:
+    get:
+      tags: [tenants]
+      summary: "List tenants"
+      security: [{ SessionCookie: [] }]
+      responses:
+        "200": { description: Success, content: { application/json: { schema: { type: object } } } }
+        default: { $ref: "#/components/responses/Error" }
+    post:
+      tags: [tenants]
+      summary: "Create a tenant (superadmin)"
+      security: [{ SessionCookie: [], CsrfToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json: { schema: { type: object, required: [slug], properties: { slug: { $ref: "#/components/schemas/Slug" }, name: { type: string, maxLength: 128 } } } }
+      responses:
+        "201": { description: Success, content: { application/json: { schema: { type: object } } } }
+        default: { $ref: "#/components/responses/Error" }
+  /api/admin/tenants/{tenant}:
+    parameters:
+      - { name: tenant, in: path, required: true, schema: { type: string } }
+    patch:
+      tags: [tenants]
+      summary: "Rename, suspend or activate (superadmin)"
+      security: [{ SessionCookie: [], CsrfToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json: { schema: { type: object, properties: { name: { type: string }, status: { type: string, enum: [active, suspended] } } } }
+      responses:
+        "200": { description: Success, content: { application/json: { schema: { type: object } } } }
+        default: { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [tenants]
+      summary: "Delete a tenant and its data (superadmin)"
+      security: [{ SessionCookie: [], CsrfToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json: { schema: { type: object, required: [confirm], properties: { confirm: { type: string, description: Slug of the item being deleted } } } }
+      responses:
+        "200": { description: Success, content: { application/json: { schema: { type: object } } } }
+        default: { $ref: "#/components/responses/Error" }
+  /api/admin/users:
+    get:
+      tags: [users]
+      summary: "List users"
+      security: [{ SessionCookie: [] }]
+      responses:
+        "200": { description: Success, content: { application/json: { schema: { type: object } } } }
+        default: { $ref: "#/components/responses/Error" }
+    post:
+      tags: [users]
+      summary: "Create a user; returns a one-time password"
+      security: [{ SessionCookie: [], CsrfToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json: { schema: { type: object, required: [username], properties: { username: { type: string }, role: { type: string, enum: [superadmin, tenantadmin], default: tenantadmin }, tenant: { type: string } } } }
+      responses:
+        "201": { description: Success, content: { application/json: { schema: { type: object } } } }
+        default: { $ref: "#/components/responses/Error" }
+  /api/admin/users/{userId}:
+    parameters:
+      - { name: userId, in: path, required: true, schema: { type: string } }
+    patch:
+      tags: [users]
+      summary: "Update another user"
+      security: [{ SessionCookie: [], CsrfToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json: { schema: { type: object, properties: { status: { type: string, enum: [active, disabled] }, resetPassword: { type: boolean }, resetMfa: { type: boolean }, unlock: { type: boolean } } } }
+      responses:
+        "200": { description: Success, content: { application/json: { schema: { type: object } } } }
+        default: { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [users]
+      summary: "Delete another user"
+      security: [{ SessionCookie: [], CsrfToken: [] }]
+      responses:
+        "200": { description: Success, content: { application/json: { schema: { type: object } } } }
+        default: { $ref: "#/components/responses/Error" }
+  /api/admin/tenants/{tenant}/apps:
+    parameters:
+      - { name: tenant, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [apps]
+      summary: "List apps"
+      security: [{ SessionCookie: [] }]
+      responses:
+        "200": { description: Success, content: { application/json: { schema: { type: object } } } }
+        default: { $ref: "#/components/responses/Error" }
+    post:
+      tags: [apps]
+      summary: "Create an app"
+      security: [{ SessionCookie: [], CsrfToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json: { schema: { type: object, required: [slug], properties: { slug: { $ref: "#/components/schemas/Slug" }, name: { type: string, maxLength: 128 }, allowHttp: { type: boolean }, encryptResponses: { type: boolean } } } }
+      responses:
+        "201": { description: App settings; includes responseKey if encryption was turned on, content: { application/json: { schema: { type: object } } } }
+        default: { $ref: "#/components/responses/Error" }
+  /api/admin/tenants/{tenant}/apps/{app}:
+    parameters:
+      - { name: tenant, in: path, required: true, schema: { type: string } }
+      - { name: app, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [apps]
+      summary: "App settings"
+      security: [{ SessionCookie: [] }]
+      responses:
+        "200": { description: 'slug, name, allowHttp, encryptResponses, hasResponseKey, httpPort (null when HTTP is off)', content: { application/json: { schema: { type: object } } } }
+        default: { $ref: "#/components/responses/Error" }
+    patch:
+      tags: [apps]
+      summary: "Change app settings (send either or both)"
+      security: [{ SessionCookie: [], CsrfToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json: { schema: { type: object, minProperties: 1, properties: { allowHttp: { type: boolean }, encryptResponses: { type: boolean } } } }
+      responses:
+        "200": { description: 'Settings; includes responseKey when one was just created', content: { application/json: { schema: { type: object } } } }
+        default: { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [apps]
+      summary: "Delete an app"
+      security: [{ SessionCookie: [], CsrfToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json: { schema: { type: object, required: [confirm], properties: { confirm: { type: string, description: Slug of the item being deleted } } } }
+      responses:
+        "200": { description: Success, content: { application/json: { schema: { type: object } } } }
+        default: { $ref: "#/components/responses/Error" }
+  /api/admin/tenants/{tenant}/apps/{app}/response-key:
+    parameters:
+      - { name: tenant, in: path, required: true, schema: { type: string } }
+      - { name: app, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [apps]
+      summary: Show the response key (audited)
+      security: [{ SessionCookie: [] }]
+      responses:
+        "200": { description: '{"responseKey":"cfgk_..."}' }
+        "404": { description: The application has no response key }
+    post:
+      tags: [apps]
+      summary: Replace the response key; the old one stops working at once
+      security: [{ SessionCookie: [], CsrfToken: [] }]
+      responses:
+        "200": { description: '{"responseKey":"cfgk_..."}' }
+        "404": { description: Encrypted responses were never turned on }
+
+  /api/admin/tenants/{tenant}/apps/{app}/export:
+    parameters:
+      - { name: tenant, in: path, required: true, schema: { type: string } }
+      - { name: app, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [apps]
+      summary: "Export all values, including secrets, in plaintext"
+      security: [{ SessionCookie: [] }]
+      responses:
+        "200": { description: Success, content: { application/json: { schema: { type: object } } } }
+        default: { $ref: "#/components/responses/Error" }
+  /api/admin/tenants/{tenant}/apps/{app}/import:
+    parameters:
+      - { name: tenant, in: path, required: true, schema: { type: string } }
+      - { name: app, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [apps]
+      summary: "Bulk import, all or nothing"
+      security: [{ SessionCookie: [], CsrfToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json: { schema: { $ref: "#/components/schemas/ImportRequest" } }
+      responses:
+        "200": { description: Success, content: { application/json: { schema: { type: object } } } }
+        default: { $ref: "#/components/responses/Error" }
+  /api/admin/tenants/{tenant}/apps/{app}/modules:
+    parameters:
+      - { name: tenant, in: path, required: true, schema: { type: string } }
+      - { name: app, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [modules]
+      summary: "List modules"
+      security: [{ SessionCookie: [] }]
+      responses:
+        "200": { description: Success, content: { application/json: { schema: { type: object } } } }
+        default: { $ref: "#/components/responses/Error" }
+    post:
+      tags: [modules]
+      summary: "Create a module"
+      security: [{ SessionCookie: [], CsrfToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json: { schema: { type: object, required: [slug], properties: { slug: { $ref: "#/components/schemas/Slug" }, name: { type: string, maxLength: 128 } } } }
+      responses:
+        "201": { description: Success, content: { application/json: { schema: { type: object } } } }
+        default: { $ref: "#/components/responses/Error" }
+  /api/admin/tenants/{tenant}/apps/{app}/modules/{module}:
+    parameters:
+      - { name: tenant, in: path, required: true, schema: { type: string } }
+      - { name: app, in: path, required: true, schema: { type: string } }
+      - { name: module, in: path, required: true, schema: { type: string } }
+    delete:
+      tags: [modules]
+      summary: "Delete a module"
+      security: [{ SessionCookie: [], CsrfToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json: { schema: { type: object, required: [confirm], properties: { confirm: { type: string, description: Slug of the item being deleted } } } }
+      responses:
+        "200": { description: Success, content: { application/json: { schema: { type: object } } } }
+        default: { $ref: "#/components/responses/Error" }
+  /api/admin/tenants/{tenant}/apps/{app}/modules/{module}/configs:
+    parameters:
+      - { name: tenant, in: path, required: true, schema: { type: string } }
+      - { name: app, in: path, required: true, schema: { type: string } }
+      - { name: module, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [values]
+      summary: "List keys; secret values are omitted"
+      security: [{ SessionCookie: [] }]
+      responses:
+        "200": { description: Success, content: { application/json: { schema: { type: object } } } }
+        default: { $ref: "#/components/responses/Error" }
+  /api/admin/tenants/{tenant}/apps/{app}/modules/{module}/configs/{key}:
+    parameters:
+      - { name: tenant, in: path, required: true, schema: { type: string } }
+      - { name: app, in: path, required: true, schema: { type: string } }
+      - { name: module, in: path, required: true, schema: { type: string } }
+      - { name: key, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [values]
+      summary: "Read one key; revealing a secret is audited"
+      security: [{ SessionCookie: [] }]
+      responses:
+        "200": { description: Success, content: { application/json: { schema: { type: object } } } }
+        default: { $ref: "#/components/responses/Error" }
+    put:
+      tags: [values]
+      summary: "Create or update a key"
+      security: [{ SessionCookie: [], CsrfToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json: { schema: { $ref: "#/components/schemas/WriteRequest" } }
+      responses:
+        "200": { description: Success, content: { application/json: { schema: { type: object } } } }
+        default: { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [values]
+      summary: "Delete a key"
+      security: [{ SessionCookie: [], CsrfToken: [] }]
+      responses:
+        "200": { description: Success, content: { application/json: { schema: { type: object } } } }
+        default: { $ref: "#/components/responses/Error" }
+  /api/admin/tenants/{tenant}/apps/{app}/modules/{module}/document:
+    parameters:
+      - { name: tenant, in: path, required: true, schema: { type: string } }
+      - { name: app, in: path, required: true, schema: { type: string } }
+      - { name: module, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [values]
+      summary: "Whole module as one JSON object; secrets are masked unless reveal=true"
+      security: [{ SessionCookie: [] }]
+      parameters:
+        - { name: reveal, in: query, schema: { type: boolean } }
+      responses:
+        "200": { description: "revision, values, secrets, placeholder", content: { application/json: { schema: { type: object } } } }
+        default: { $ref: "#/components/responses/Error" }
+    put:
+      tags: [values]
+      summary: "Replace the module with this document; omitted keys are deleted"
+      security: [{ SessionCookie: [], CsrfToken: [] }]
       requestBody:
         required: true
         content:
           application/json:
             schema:
               type: object
+              required: [revision, values, secrets]
               properties:
-                data:
-                  $ref: '#/components/schemas/ConfigStore'
-                mode:
-                  type: string
-                  enum: [merge, replace]
-                  default: merge
-                  description: >
-                    "merge" keeps existing keys not present in `data`.
-                    "replace" wipes the store and replaces it with exactly `data`.
-              required: [data]
-            examples:
-              merge:
-                value: { data: { featureFlag: true }, mode: merge }
-              replace:
-                value: { data: { onlyKey: "onlyValue" }, mode: replace }
+                revision: { type: string }
+                values: { type: object, additionalProperties: {} }
+                secrets: { type: array, items: { type: string } }
+                dryRun: { type: boolean, default: false }
       responses:
-        '200':
-          description: Import applied
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  imported:
-                    type: integer
-                    example: 1
-                  mode:
-                    type: string
-                    enum: [merge, replace]
-                required: [imported, mode]
-        '400':
-          description: Missing/invalid "data", or it contains an unsafe key
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-
-  /admin/clear:
-    delete:
-      tags: [admin]
-      operationId: deleteAdminClear
-      summary: Wipe every config key
+        "200": { description: "added, updated, deleted, revision", content: { application/json: { schema: { type: object } } } }
+        default: { $ref: "#/components/responses/Error" }
+  /api/admin/tenants/{tenant}/apps/{app}/tokens:
+    parameters:
+      - { name: tenant, in: path, required: true, schema: { type: string } }
+      - { name: app, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [tokens]
+      summary: "List API tokens"
+      security: [{ SessionCookie: [] }]
       responses:
-        '200':
-          description: Store cleared
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  cleared:
-                    type: integer
-                    description: Number of keys removed
-                    example: 5
-                required: [cleared]
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-
-  /admin/reload:
+        "200": { description: Success, content: { application/json: { schema: { type: object } } } }
+        default: { $ref: "#/components/responses/Error" }
     post:
-      tags: [admin]
-      operationId: postAdminReload
-      summary: Reload the store from disk
-      description: >
-        Discards in-memory state and re-reads the encrypted data file.
-        Useful if config-store.enc was modified out-of-band (e.g. restored
-        from a backup) while the server was running.
+      tags: [tokens]
+      summary: "Create a token; it is returned only once"
+      security: [{ SessionCookie: [], CsrfToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json: { schema: { type: object, required: [name], properties: { name: { type: string }, scope: { type: string, enum: [read, write], default: read }, modules: { type: array, nullable: true, items: { type: string }, description: null means all modules }, expiresInDays: { type: integer, minimum: 1, maximum: 730, default: 365 } } } }
       responses:
-        '200':
-          description: Reloaded
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  reloaded:
-                    type: boolean
-                    example: true
-                  keyCount:
-                    type: integer
-                    example: 3
-                required: [reloaded, keyCount]
-        '401':
-          $ref: '#/components/responses/Unauthorized'
+        "201": { description: Success, content: { application/json: { schema: { type: object } } } }
+        default: { $ref: "#/components/responses/Error" }
+  /api/admin/tenants/{tenant}/apps/{app}/tokens/{tokenId}:
+    parameters:
+      - { name: tenant, in: path, required: true, schema: { type: string } }
+      - { name: app, in: path, required: true, schema: { type: string } }
+      - { name: tokenId, in: path, required: true, schema: { type: string } }
+    delete:
+      tags: [tokens]
+      summary: "Revoke a token"
+      security: [{ SessionCookie: [], CsrfToken: [] }]
+      responses:
+        "200": { description: Success, content: { application/json: { schema: { type: object } } } }
+        default: { $ref: "#/components/responses/Error" }
+  /api/admin/audit:
+    get:
+      tags: [audit]
+      summary: "Audit entries, newest first"
+      security: [{ SessionCookie: [] }]
+      parameters:
+        - { name: tenant, in: query, schema: { type: string } }
+        - { name: limit, in: query, schema: { type: integer } }
+        - { name: before, in: query, schema: { type: integer } }
+        - { name: actor, in: query, schema: { type: string } }
+        - { name: action, in: query, schema: { type: string } }
+        - { name: from, in: query, schema: { type: string } }
+        - { name: to, in: query, schema: { type: string } }
+      responses:
+        "200": { description: Success, content: { application/json: { schema: { type: object } } } }
+        default: { $ref: "#/components/responses/Error" }
+  /api/admin/apps:
+    get:
+      tags: [reports]
+      summary: "Applications in view"
+      security: [{ SessionCookie: [] }]
+      parameters:
+        - { name: tenant, in: query, schema: { type: string } }
+      responses:
+        "200": { description: Success, content: { application/json: { schema: { type: object } } } }
+        default: { $ref: "#/components/responses/Error" }
+  /api/admin/tokens:
+    get:
+      tags: [reports]
+      summary: "API tokens in view"
+      security: [{ SessionCookie: [] }]
+      parameters:
+        - { name: tenant, in: query, schema: { type: string } }
+      responses:
+        "200": { description: Success, content: { application/json: { schema: { type: object } } } }
+        default: { $ref: "#/components/responses/Error" }
+  /api/admin/search:
+    get:
+      tags: [reports]
+      summary: "Search keys by name"
+      security: [{ SessionCookie: [] }]
+      parameters:
+        - { name: q, in: query, schema: { type: string } }
+        - { name: tenant, in: query, schema: { type: string } }
+      responses:
+        "200": { description: Success, content: { application/json: { schema: { type: object } } } }
+        default: { $ref: "#/components/responses/Error" }
+  /api/admin/reports/usage:
+    get:
+      tags: [reports]
+      summary: "Usage report"
+      security: [{ SessionCookie: [] }]
+      parameters:
+        - { name: tenant, in: query, schema: { type: string } }
+      responses:
+        "200": { description: Success, content: { application/json: { schema: { type: object } } } }
+        default: { $ref: "#/components/responses/Error" }
+  /api/admin/reports/activity:
+    get:
+      tags: [reports]
+      summary: "Activity report"
+      security: [{ SessionCookie: [] }]
+      parameters:
+        - { name: days, in: query, schema: { type: string } }
+        - { name: tenant, in: query, schema: { type: string } }
+      responses:
+        "200": { description: Success, content: { application/json: { schema: { type: object } } } }
+        default: { $ref: "#/components/responses/Error" }
+  /api/admin/reports/tokens:
+    get:
+      tags: [reports]
+      summary: "Token health report"
+      security: [{ SessionCookie: [] }]
+      parameters:
+        - { name: tenant, in: query, schema: { type: string } }
+      responses:
+        "200": { description: Success, content: { application/json: { schema: { type: object } } } }
+        default: { $ref: "#/components/responses/Error" }
+  /api/admin/reports/security:
+    get:
+      tags: [reports]
+      summary: "Security report"
+      security: [{ SessionCookie: [] }]
+      parameters:
+        - { name: tenant, in: query, schema: { type: string } }
+      responses:
+        "200": { description: Success, content: { application/json: { schema: { type: object } } } }
+        default: { $ref: "#/components/responses/Error" }
+  /api/admin/system:
+    get:
+      tags: [reports]
+      summary: "System information (superadmin)"
+      security: [{ SessionCookie: [] }]
+      responses:
+        "200": { description: Success, content: { application/json: { schema: { type: object } } } }
+        default: { $ref: "#/components/responses/Error" }
 
 components:
   securitySchemes:
-    ApiKeyAuth:
-      type: apiKey
-      in: header
-      name: x-api-key
-      description: Value of the CONFIG_API_KEY environment variable.
-
-  parameters:
-    ConfigKey:
-      name: key
-      in: path
-      required: true
-      schema:
-        type: string
-      description: >
-        The config key name. Reserved names (__proto__, constructor,
-        prototype) are rejected with 400 to prevent prototype pollution.
-
+    BearerToken: { type: http, scheme: bearer, description: API token (cfg_...) }
+    SessionCookie: { type: apiKey, in: cookie, name: __Host-sid }
+    CsrfToken: { type: apiKey, in: header, name: X-CSRF-Token }
   schemas:
-    ConfigStore:
+    EncryptedResponse:
       type: object
-      description: A map of arbitrary key names to arbitrary JSON values.
-      additionalProperties: {}
-      example:
-        featureFlag: true
-        retryLimit: 3
-    KeyValue:
-      type: object
+      description: Returned instead of the documented body when the app has encryptResponses on (AES-256-GCM)
       properties:
-        key:
-          type: string
-        value:
-          description: Any JSON value.
-      required: [key, value]
+        encrypted: { type: boolean }
+        alg: { type: string, enum: [A256GCM] }
+        iv: { type: string, format: byte }
+        tag: { type: string, format: byte }
+        data: { type: string, format: byte }
+    Slug: { type: string, pattern: "^[a-z0-9][a-z0-9_-]{0,62}$" }
+    WriteRequest:
+      type: object
+      required: [value]
+      properties:
+        value: { description: Any JSON value, up to 64 KB }
+        secret: { type: boolean, description: Omit to keep the current setting }
+        expectedVersion: { type: integer, description: "Write only if the key is at this version; 0 = must not exist" }
+    ImportRequest:
+      type: object
+      required: [modules]
+      properties:
+        mode: { type: string, enum: [merge, replace], default: merge }
+        modules:
+          type: object
+          description: "module -> key -> { value, secret }"
+          additionalProperties:
+            type: object
+            additionalProperties:
+              type: object
+              required: [value]
+              properties:
+                value: {}
+                secret: { type: boolean }
     Error:
       type: object
-      properties:
-        error:
-          type: string
       required: [error]
-
+      properties:
+        error: { type: string }
   responses:
-    Unauthorized:
-      description: Missing or invalid API key
+    Error:
+      description: "400 invalid, 401 not authenticated, 403 forbidden, 404 not found, 409 conflict, 413 too large, 429 rate limited, 500 server error"
       content:
-        application/json:
-          schema:
-            $ref: '#/components/schemas/Error'
-          example:
-            error: Invalid or missing API key
-    NotFound:
-      description: Key not found
-      content:
-        application/json:
-          schema:
-            $ref: '#/components/schemas/Error'
-          example:
-            error: "Key 'foo' not found"
+        application/json: { schema: { $ref: "#/components/schemas/Error" } }
