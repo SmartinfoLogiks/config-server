@@ -224,6 +224,7 @@ The user must be able to read `.env` and the certificate files.
 ```bash
 node scripts/manage.js backup [directory]                  # safe while running
 node scripts/manage.js reset-password <user> [--reset-mfa]
+node scripts/manage.js check                               # could the server start?
 NEW_CONFIG_MASTER_KEY=... node scripts/manage.js rotate-master-key   # server stopped
 ```
 
@@ -231,11 +232,42 @@ NEW_CONFIG_MASTER_KEY=... node scripts/manage.js rotate-master-key   # server st
 - **Restore:** stop, replace `data/config.db` with the backup, delete `config.db-wal` and `config.db-shm`, and start with the master key in use when the backup was made.
 - **Rotate the master key:** stop, back up, run `rotate-master-key`, put the new key in `.env`, start.
 
-## 9. If it does not work
+## 9. Update and restart from the console
+
+Superadmins have an **Updates** page that compares the server with its Git remote and offers **Check for updates**, **Update** and **Restart**. Checking is always available. To allow the other two, add to `.env` and restart once by hand:
+
+```ini
+ALLOW_WEB_UPDATE=true
+```
+
+> **Warning:** with this on, a superadmin, or anyone who can push to the remote branch, controls the code this server runs. Protect both accordingly.
+
+**Requirements**
+
+- The project folder is a Git clone on a branch that tracks the remote.
+- The user running the server can fetch without being asked for a password (for example with a read-only deploy key), and can write to the project folder.
+- PM2 or systemd restarts the server when it exits. Set `SUPERVISED=true` if another tool does. Without one, Restart is unavailable and you restart manually after an update.
+- Under systemd with the unit above, add the project folder to `ReadWritePaths=`, and note that `ProtectHome=true` hides SSH keys kept in a home folder.
+
+**What Update does**
+
+1. Backs up the database to `data/backups/`.
+2. Fast-forwards to the remote branch.
+3. If `package.json` or the lock file changed, runs `npm ci --omit=dev` with the same Node.js that runs the server.
+4. Applies database changes and verifies that the new version loads.
+5. Restarts.
+
+If step 3 or 4 fails, the previous code and packages are put back, and the server keeps running. This does not cover a version that passes those checks and then fails while running, and database changes are not undone automatically: use the backup.
+
+Updating is refused if tracked files were edited on the server or the server has its own commits. Keep local settings in `.env` or untracked files. Changes to a PM2 ecosystem file or systemd unit still need to be applied by hand.
+
+## 10. If it does not work
 
 | Symptom | Cause and fix |
 |---|---|
 | `Missing script: "cert"`, or `Cannot find module '…/scripts/manage.js'` | You are outside the project folder, or this copy of the code is version 1. `grep '"version"' package.json` must show 2.x. Update the code, then run `npm install` |
+| `compiled against a different Node.js version` | Packages were installed with another Node.js. Reinstall with the one that runs the server: `rm -rf node_modules && npm ci --omit=dev` |
+| Updates page: `Could not reach the Git remote` | The server's user cannot fetch without a prompt. Test with `git fetch` as that user |
 | `server.key already exists` | A certificate is already there. Keep it, or delete `certs/` to make a new one |
 | `FATAL: CONFIG_MASTER_KEY must be set…` | Add a key of at least 32 characters to `.env` |
 | `FATAL: CONFIG_MASTER_KEY does not match this database` | The key differs from the one that created `data/`. Restore the original key |

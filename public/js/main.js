@@ -11,6 +11,7 @@ import {
 import {
   passwordForm, usersPage, auditPage, systemPage, guidePage, accountPage,
 } from './pages-admin.js';
+import { updatesPage } from './pages-update.js';
 
 const root = document.getElementById('root');
 let renderId = 0;
@@ -96,6 +97,7 @@ const routes = [
   [/^#\/users$/, usersPage],
   [/^#\/audit$/, auditPage],
   [/^#\/system$/, systemPage],
+  [/^#\/updates$/, updatesPage],
   [/^#\/guide$/, guidePage],
   [/^#\/account$/, accountPage],
 ];
@@ -119,6 +121,7 @@ function navigation(path) {
       ['#/users', 'Users', 'users'],
       ['#/audit', 'Audit log', 'log'],
       isSuper() ? ['#/system', 'System', 'server'] : null,
+      isSuper() ? ['#/updates', 'Updates', 'download'] : null,
     ]],
     ['Help', [['#/guide', 'Integration guide', 'book'], ['#/account', 'My account', 'account']]],
   ];

@@ -114,6 +114,14 @@ curl -b "$JAR" "$BASE/api/admin/reports/tokens"
 curl -b "$JAR" "$BASE/api/admin/reports/security"
 curl -b "$JAR" "$BASE/api/admin/system"   # superadmin only
 
+# A11. Updates (superadmin). Apply and restart need ALLOW_WEB_UPDATE=true.
+curl -b "$JAR" "$BASE/api/admin/update"
+curl -b "$JAR" -H "X-CSRF-Token: $CSRF" -X POST "$BASE/api/admin/update/check"
+# These change the running server, so they are left commented out:
+# printf '{"password":"%s"}' "$ADMIN_PASSWORD" | curl -b "$JAR" -H "X-CSRF-Token: $CSRF" \
+#   -H 'Content-Type: application/json' --data-binary @- "$BASE/api/admin/update/apply"
+#   (or .../update/restart)
+
 # ============================================================================
 # PART B: Application API (what your applications use)
 # Bearer token, limited to one app.

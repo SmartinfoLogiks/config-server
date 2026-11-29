@@ -4,6 +4,10 @@ const path = require('path');
 
 const ROOT = path.join(__dirname, '..');
 
+// The environment as it was before .env was read, for child processes: they read
+// .env afresh, so they see it as the next start of the server will.
+const BASE_ENV = { ...process.env };
+
 require('dotenv').config({ path: process.env.CONFIG_ENV_FILE || path.join(ROOT, '.env'), quiet: true });
 
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', '::1', 'localhost']);
@@ -53,7 +57,16 @@ function loadConfig(env = process.env) {
     throw new Error('HTTP_PORT must be a number between 0 and 65535');
   }
 
+  // Off by default: it lets a superadmin install and run new code.
+  const allowWebUpdate = env.ALLOW_WEB_UPDATE || 'false';
+  if (!['true', 'false'].includes(allowWebUpdate)) {
+    throw new Error('ALLOW_WEB_UPDATE must be "true" or "false"');
+  }
+
   return {
+    allowWebUpdate: allowWebUpdate === 'true',
+    supervised: env.SUPERVISED === 'true',
+    baseEnv: BASE_ENV,
     allowHttp: allowHttp === 'true',
     httpPort: env.HTTP_PORT === '0' ? 0 : httpPort,
     httpHost: env.HTTP_HOST || host,

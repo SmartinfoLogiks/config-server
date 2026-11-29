@@ -13,12 +13,39 @@ const USAGE = `Usage: node scripts/manage.js <command>
   reset-password <username> [--reset-mfa]  new one-time password; optionally remove 2FA
   backup [directory]                       consistent copy of the database (safe while running)
   rotate-master-key                        re-wrap keys; reads NEW_CONFIG_MASTER_KEY (stop the server first)
+  check                                    verify that the server could start (changes nothing)
+  migrate                                  apply database changes for the installed version
 `;
 
 async function main() {
   const [command, arg, flag] = process.argv.slice(2);
   if (command === 'gen-key') {
     console.log(crypto.randomBytes(48).toString('base64url'));
+    return;
+  }
+  if (command === 'check' || command === 'migrate') {
+    // Loading everything first catches broken code or packages before the
+    // database is touched.
+    const { loadConfig } = require('../src/config');
+    const { openDatabase } = require('../src/db');
+    const { createApp } = require('../src/app');
+    const Database = require('better-sqlite3');
+    new Database(':memory:').close();
+    const config = loadConfig();
+    if (config.tlsMode === 'native') {
+      require('tls').createSecureContext({
+        cert: fs.readFileSync(config.tlsCertFile), key: fs.readFileSync(config.tlsKeyFile),
+      });
+    }
+    if (command === 'migrate') {
+      const ctx = openDatabase(config);
+      try {
+        createApp({ config, ctx, log: false });
+      } finally {
+        ctx.db.close();
+      }
+    }
+    console.log(command === 'migrate' ? 'Database is up to date.' : 'The server can start.');
     return;
   }
   if (!['create-superadmin', 'reset-password', 'backup', 'rotate-master-key'].includes(command)) {

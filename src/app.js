@@ -4,6 +4,7 @@ const path = require('path');
 const express = require('express');
 const { ROOT } = require('./config');
 const { createStore } = require('./store');
+const { createUpdater } = require('./updater');
 const {
   securityHeaders, requestLogger, createAudit, errorHandler,
 } = require('./security');
@@ -11,7 +12,10 @@ const { createAuth } = require('./routes/auth');
 const { createAdminRouter } = require('./routes/admin');
 const { createApiRouter } = require('./routes/api');
 
-function createApp({ config, ctx, log = true }) {
+// `restart` stops the process so that its supervisor starts it again.
+function createApp({
+  config, ctx, log = true, restart,
+}) {
   const app = express();
   app.disable('x-powered-by');
   app.set('env', 'production');
@@ -46,7 +50,12 @@ function createApp({ config, ctx, log = true }) {
   const auth = createAuth({ ctx, audit, config });
 
   app.use('/api/v1', createApiRouter({ ctx, store, audit }));
-  app.use('/api/admin', createAdminRouter({ ctx, store, audit, auth, config }));
+  const updater = createUpdater({
+    root: ROOT, ctx, config, restart,
+  });
+  app.use('/api/admin', createAdminRouter({
+    ctx, store, audit, auth, config, updater,
+  }));
   app.use(express.static(path.join(ROOT, 'public'), { cacheControl: false }));
 
   app.use((req, res) => res.status(404).json({ error: 'Not found' }));

@@ -28,6 +28,7 @@ tags:
   - name: tokens
   - name: audit
   - name: reports
+  - name: system
 paths:
   /health:
     get:
@@ -585,6 +586,48 @@ paths:
         - { name: tenant, in: query, schema: { type: string } }
       responses:
         "200": { description: Success, content: { application/json: { schema: { type: object } } } }
+        default: { $ref: "#/components/responses/Error" }
+  /api/admin/update:
+    get:
+      tags: [system]
+      summary: Installed version, incoming commits and the last update (superadmin)
+      security: [{ SessionCookie: [] }]
+      responses:
+        "200": { description: Success, content: { application/json: { schema: { type: object } } } }
+        default: { $ref: "#/components/responses/Error" }
+  /api/admin/update/check:
+    post:
+      tags: [system]
+      summary: Fetch from the Git remote (superadmin)
+      security: [{ SessionCookie: [], CsrfToken: [] }]
+      responses:
+        "200": { description: Same as GET /api/admin/update, content: { application/json: { schema: { type: object } } } }
+        default: { $ref: "#/components/responses/Error" }
+  /api/admin/update/apply:
+    post:
+      tags: [system]
+      summary: Update and restart (superadmin, ALLOW_WEB_UPDATE=true)
+      security: [{ SessionCookie: [], CsrfToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json: { schema: { type: object, required: [password], properties: { password: { type: string, description: Your own password } } } }
+      responses:
+        "202": { description: 'Started; follow "job" in GET /api/admin/update' }
+        "409": { description: Up to date, blocked by local changes, or already running }
+        default: { $ref: "#/components/responses/Error" }
+  /api/admin/update/restart:
+    post:
+      tags: [system]
+      summary: Restart (superadmin, ALLOW_WEB_UPDATE=true)
+      security: [{ SessionCookie: [], CsrfToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json: { schema: { type: object, required: [password], properties: { password: { type: string, description: Your own password } } } }
+      responses:
+        "202": { description: Restarting }
+        "409": { description: No process manager, or the server would fail to start }
         default: { $ref: "#/components/responses/Error" }
   /api/admin/system:
     get:

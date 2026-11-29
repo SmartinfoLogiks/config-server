@@ -194,7 +194,7 @@ function createAuth({ ctx, audit, config }) {
     res.json({ mfaEnabled: false });
   }));
 
-  return { router, requireSession };
+  return { router, requireSession, confirmPassword };
 }
 
 module.exports = { createAuth };

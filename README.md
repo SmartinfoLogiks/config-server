@@ -55,7 +55,7 @@ Superadmins can read every tenant's values, including secrets. Reveals and expor
 - **Configuration:** tenants, applications, key search and all API tokens
 - **Module editor** as a table, or as one JSON document with a preview of changes before saving
 - **Reports:** usage and quotas, activity, token health and security, with CSV export
-- **Administration:** users, filterable audit log, system information
+- **Administration:** users, filterable audit log, system information, [updates and restart](docs/bootstrap.md#9-update-and-restart-from-the-console)
 
 Applications do not log in as users. They use **API tokens**, each limited to one app, optionally to certain modules, read-only or read/write, with an expiry date.
 
@@ -72,6 +72,8 @@ Applications do not log in as users. They use **API tokens**, each limited to on
 | `TLS_CERT_FILE`, `TLS_KEY_FILE` | `./certs/server.pem`, `./certs/server.key` | Used in native mode |
 | `ALLOW_HTTP` | `false` | Test environments: also serve the application API over plain HTTP |
 | `HTTP_PORT`, `HTTP_HOST` | `4080`, same as `HOST` | Where the plain HTTP listener is |
+| `ALLOW_WEB_UPDATE` | `false` | Allow updating and restarting from the console |
+| `SUPERVISED` | unset | `true` if a tool other than PM2 or systemd restarts the server |
 | `TRUST_PROXY` | `loopback` | Proxy mode: addresses allowed to set `X-Forwarded-*` |
 | `ALLOW_PUBLIC_PROXY_BIND` | unset | Proxy mode: permit a non-loopback `HOST` on an isolated network |
 
@@ -114,7 +116,7 @@ No certificate file is needed by callers that trust the server's certificate. Th
 
 1. Use a certificate from a trusted CA, or a TLS proxy (`TLS_MODE=proxy`).
 2. Supply `CONFIG_MASTER_KEY` from a secrets manager or service credential, not a file next to the data.
-3. Keep `ALLOW_HTTP=false`.
+3. Keep `ALLOW_HTTP=false`, and leave `ALLOW_WEB_UPDATE` off unless you need it.
 4. Run as a dedicated unprivileged user under a process supervisor (systemd, a container runtime).
 5. Restrict network access to the console and API.
 6. Enable two-factor authentication for every administrator.
@@ -128,6 +130,7 @@ This is a **single-host** service: SQLite is a local file, so do not place it on
 
 ```bash
 node scripts/manage.js backup [directory]               # safe while running
+node scripts/manage.js check                            # could the server start?
 node scripts/manage.js reset-password <user> [--reset-mfa]
 NEW_CONFIG_MASTER_KEY=... node scripts/manage.js rotate-master-key
 ```

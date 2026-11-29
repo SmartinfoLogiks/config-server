@@ -6,6 +6,7 @@ const https = require('https');
 const { loadConfig } = require('./src/config');
 const { openDatabase } = require('./src/db');
 const { createApp } = require('./src/app');
+const { RESTART_EXIT_CODE } = require('./src/updater');
 
 function fatal(message) {
   process.stderr.write(`FATAL: ${message}\n`);
@@ -24,7 +25,9 @@ try {
     minVersion: 'TLSv1.2',
   } : null;
   ctx = openDatabase(config);
-  const app = createApp({ config, ctx });
+  const app = createApp({
+    config, ctx, restart: () => shutdown('Restart requested', RESTART_EXIT_CODE),
+  });
   server = tls ? https.createServer(tls, app) : http.createServer(app);
   if (config.allowHttp) {
     // Marked here, from the socket it arrived on, so no header can change it.
@@ -62,20 +65,20 @@ server.listen(config.port, config.host, () => {
 });
 
 let stopping = false;
-function shutdown(signal) {
+function shutdown(reason, exitCode = 0) {
   if (stopping) return;
   stopping = true;
-  console.log(`${signal} received, shutting down`);
+  console.log(`${reason}, shutting down`);
   const closing = [server, plainServer].filter((s) => s?.listening).map((s) => new Promise((done) => {
     s.close(done);
     s.closeIdleConnections();
   }));
   Promise.all(closing).then(() => {
     ctx.db.close();
-    process.exit(0);
+    process.exit(exitCode);
   });
-  setTimeout(() => process.exit(1), 10_000).unref();
+  setTimeout(() => process.exit(exitCode || 1), 10_000).unref();
 }
 
-process.on('SIGINT', () => shutdown('SIGINT'));
-process.on('SIGTERM', () => shutdown('SIGTERM'));
+process.on('SIGINT', () => shutdown('SIGINT received'));
+process.on('SIGTERM', () => shutdown('SIGTERM received'));

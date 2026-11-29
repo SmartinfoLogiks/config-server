@@ -9,11 +9,14 @@ const { handle } = require('../security');
 const { LIMITS } = require('../store');
 const { createUser, resetPassword } = require('../users');
 const { createReportRouter } = require('./reports');
+const { createUpdateRouter } = require('./update');
 
 const MAX_TOKEN_DAYS = 730;
 const LARGE_BODY_PATH = /^\/tenants\/[^/]+\/apps\/[^/]+\/(import|modules\/[^/]+\/document)\/?$/i;
 
-function createAdminRouter({ ctx, store, audit, auth, config }) {
+function createAdminRouter({
+  ctx, store, audit, auth, config, updater,
+}) {
   const { db } = ctx;
   const router = express.Router();
 
@@ -505,6 +508,9 @@ function createAdminRouter({ ctx, store, audit, auth, config }) {
   }));
 
   router.use(createReportRouter({ ctx, config }));
+  router.use(createUpdateRouter({
+    updater, audit, auth, config,
+  }));
 
   return router;
 }

@@ -6,5 +6,6 @@ config-store.enc
 data/
 certs/
 backups/
+.node_modules.rollback/
 __pycache__/
 .DS_Store

@@ -37,9 +37,10 @@ function createSuperadmin(box, username = 'root') {
   return /sign-in\): (\S+)/.exec(manage(box, ['create-superadmin', username]))[1];
 }
 
-function startServer(box, extra = {}) {
+function startServer(box, extra = {}, root = ROOT) {
   const env = { ...box.env, ...extra };
-  const child = spawn('node', [path.join(ROOT, 'server.js')], { env });
+  const child = spawn('node', [path.join(root, 'server.js')], { env });
+  const exited = new Promise((done) => { child.once('exit', done); });
   let output = '';
   return new Promise((resolve, reject) => {
     const onData = (chunk) => {
@@ -54,6 +55,7 @@ function startServer(box, extra = {}) {
           httpUrl: plain ? `http://127.0.0.1:${plain[1]}` : null,
           ca: fs.readFileSync(box.caFile),
           logs: () => output,
+          exited,
           stop: () => new Promise((done) => {
             if (child.exitCode !== null) return done();
             child.once('exit', done);
