@@ -278,4 +278,4 @@ Updating is refused if tracked files were edited on the server or the server has
 | Unreachable from another machine | `HOST` is `127.0.0.1` by default. Set `HOST=0.0.0.0` and open the firewall |
 | Certificate error | The machine does not trust the authority, or the name used is not in the certificate |
 
-All settings are listed in the [README](../README.md#configuration). Before production use, work through its [checklist](../README.md#production-checklist).
+All settings are explained in the [configuration reference](configuration.md). Before production use, work through its [checklist](../README.md#production-checklist).

@@ -1,6 +1,6 @@
 # Quickstart
 
-From a running server to your application reading its first setting, in about five minutes. To install and start the server, see [bootstrap](bootstrap.md).
+From a running server to your application reading its first setting, in about five minutes. To install and start the server, see [bootstrap](bootstrap.md); for the `.env` settings, the [configuration reference](configuration.md).
 
 ## In a hurry: local setup
 

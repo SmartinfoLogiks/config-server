@@ -4,6 +4,7 @@ Multi-tenant configuration management: tenants → apps → modules → keys, wi
 
 - **First steps** are in [docs/quickstart.md](docs/quickstart.md)
 - **Installation and startup** are in [docs/bootstrap.md](docs/bootstrap.md)
+- **Every `.env` setting** is explained in [docs/configuration.md](docs/configuration.md)
 - **Applications** integrate using [docs/integration.md](docs/integration.md)
 - **Sample requests** are in [curl.txt](curl.txt)
 - **API specification** is in [openapi.yaml](openapi.yaml)
@@ -60,6 +61,8 @@ Superadmins can read every tenant's values, including secrets. Reveals and expor
 Applications do not log in as users. They use **API tokens**, each limited to one app, optionally to certain modules, read-only or read/write, with an expiry date.
 
 ## Configuration
+
+Summary below; details, examples and troubleshooting are in the [configuration reference](docs/configuration.md).
 
 | Variable | Default | Purpose |
 |---|---|---|
